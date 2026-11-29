@@ -1,0 +1,46 @@
+# Agent files
+.claude/
+CLAUDE.md
+.plans/
+
+# Build
+build/
+cmake-build-*/
+out/
+CMakeUserPresets.json
+
+# Accidental in-source CMake builds
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+Testing/
+
+# Compiled artifacts
+*.exe
+*.dll
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+
+# Downloaded libraries (tdjson from NuGet, Boost)
+third_party/
+
+# Telegram data and secrets: the TDLib database holds the account session
+tdlib-db/
+config.json
+.env
+.env.*
+*.log
+
+# IDE (CLion run configurations can hold TG_API_ID / TG_API_HASH)
+.idea/
+.vscode/
+.vs/
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
