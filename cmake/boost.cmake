@@ -14,10 +14,9 @@ set(BOOST_INCLUDE_LIBRARIES json program_options)
 
 include(FetchContent)
 FetchContent_Declare(Boost
-    URL ${BOOST_ARCHIVE}
-    URL_HASH SHA256=${BOOST_SHA256}
-    # SYSTEM: our warning flags do not apply to Boost headers
-    # EXCLUDE_FROM_ALL: only the libraries we link against are built
-    SYSTEM
-    EXCLUDE_FROM_ALL)
+	URL ${BOOST_ARCHIVE}
+	URL_HASH SHA256=${BOOST_SHA256}
+	# EXCLUDE_FROM_ALL: only the libraries we link against are built
+	SYSTEM
+	EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(Boost)

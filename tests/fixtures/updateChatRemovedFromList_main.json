@@ -1,0 +1,8 @@
+{
+  "@type": "updateChatRemovedFromList",
+  "chat_id": -1003000000005,
+  "chat_list": {
+    "@type": "chatListMain"
+  },
+  "@client_id": 1
+}

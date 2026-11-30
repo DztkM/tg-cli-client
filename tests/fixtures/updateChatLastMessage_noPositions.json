@@ -1,0 +1,52 @@
+{
+  "@type": "updateChatLastMessage",
+  "chat_id": 100000002,
+  "last_message": {
+    "@type": "message",
+    "id": 916384120832,
+    "sender_id": {
+      "@type": "messageSenderUser",
+      "user_id": 100000002
+    },
+    "chat_id": 100000002,
+    "is_outgoing": true,
+    "is_pinned": false,
+    "is_from_offline": false,
+    "can_be_saved": true,
+    "has_timestamped_media": true,
+    "is_channel_post": false,
+    "is_paid_star_suggested_post": false,
+    "is_paid_gram_suggested_post": false,
+    "contains_unread_mention": false,
+    "contains_unread_poll_votes": false,
+    "date": 1795958403,
+    "edit_date": 0,
+    "unread_reactions": [],
+    "topic_id": {
+      "@type": "messageTopicSavedMessages",
+      "saved_messages_topic_id": 100000002
+    },
+    "self_destruct_in": 0.0,
+    "auto_delete_in": 0.0,
+    "sender_business_bot_user_id": 0,
+    "sender_boost_count": 0,
+    "sender_tag": "",
+    "paid_message_star_count": 0,
+    "author_signature": "",
+    "media_album_id": "0",
+    "effect_id": "0",
+    "summary_language_code": "",
+    "content": {
+      "@type": "messageText",
+      "text": {
+        "@type": "formattedText",
+        "text": "sample text 1",
+        "entities": []
+      }
+    },
+    "ephemeral_message_id": 0,
+    "chat_instance": "0"
+  },
+  "positions": [],
+  "@client_id": 1
+}

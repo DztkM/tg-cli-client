@@ -1,0 +1,32 @@
+{
+  "@type": "updateUser",
+  "user": {
+    "@type": "user",
+    "id": 100000001,
+    "first_name": "first_name sample",
+    "last_name": "",
+    "phone_number": "",
+    "status": {
+      "@type": "userStatusOffline",
+      "was_online": 1795988374
+    },
+    "accent_color_id": 2,
+    "background_custom_emoji_id": "0",
+    "profile_accent_color_id": -1,
+    "profile_background_custom_emoji_id": "0",
+    "is_contact": true,
+    "is_mutual_contact": false,
+    "is_close_friend": false,
+    "is_premium": false,
+    "is_support": false,
+    "restricts_new_chats": false,
+    "paid_message_star_count": 0,
+    "have_access": true,
+    "type": {
+      "@type": "userTypeRegular"
+    },
+    "language_code": "",
+    "added_to_attachment_menu": false
+  },
+  "@client_id": 1
+}

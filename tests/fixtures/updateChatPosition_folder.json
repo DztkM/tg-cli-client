@@ -1,0 +1,14 @@
+{
+  "@type": "updateChatPosition",
+  "chat_id": -1003000000004,
+  "position": {
+    "@type": "chatPosition",
+    "list": {
+      "@type": "chatListFolder",
+      "chat_folder_id": 4
+    },
+    "order": "9221294784512000001",
+    "is_pinned": true
+  },
+  "@client_id": 1
+}
