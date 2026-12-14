@@ -77,10 +77,10 @@ std::expected<Command, std::string> parseCommand(std::string_view line) {
 
 std::string_view helpText() {
 	return "Commands:\n"
-		"  /chats [P]    list private chats, page P (20 on a page, the first by default;\n"
+		"  /chats [P]    list private chats, page P (the first by default;\n"
 		"                Left / Right arrows on an empty line turn the pages)\n"
-		"  /open N       open chat number N from /chats and show its last 20 messages\n"
-		"  /older        20 older messages of the open chat (or the Up arrow on an empty line)\n"
+		"  /open N       open chat number N from /chats and show its last messages\n"
+		"  /older        older messages of the open chat (or the Up arrow on an empty line)\n"
 		"  /newer        back to newer messages (or the Down arrow on an empty line)\n"
 		"  text          any line without / is sent to the open chat\n"
 		"  /help         this help\n"

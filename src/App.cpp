@@ -1,13 +1,18 @@
 #include "App.hpp"
 
 #include "Console.hpp"
+#include "Pages.hpp"
+#include "Thumbnail.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <exception>
 #include <format>
+#include <numeric>
 #include <print>
 #include <ranges>
+#include <span>
 #include <thread>
 #include <utility>
 
@@ -17,9 +22,22 @@ namespace json = boost::json;
 
 namespace {
 
-constexpr std::size_t page_size = 20;
+// the most messages getChatHistory gives at once
+constexpr std::size_t history_request_limit = 100;
 
-std::size_t pageCount(std::size_t items) { return (items + page_size - 1) / page_size; }
+std::vector<std::size_t> heights(const std::vector<PrintedMessage>& messages) {
+	return messages | std::views::transform([](const PrintedMessage& message) { return message.rows.size(); }) |
+		std::ranges::to<std::vector>();
+}
+
+std::size_t totalRows(const std::vector<PrintedMessage>& messages) {
+	const auto rows = heights(messages);
+	return std::reduce(rows.begin(), rows.end(), std::size_t{0});
+}
+
+PrintedMessage rowsPart(const PrintedMessage& message, std::size_t first_row, std::size_t end_row) {
+	return {message.message, {message.rows.begin() + first_row, message.rows.begin() + end_row}};
+}
 
 template <class... F>
 struct Overloaded : F... {
@@ -80,6 +98,10 @@ void App::run() {
 			[this](const InputLine& event) { onLine(event); },
 			[this](console::Arrow arrow) { onArrow(arrow); },
 		}, events_->pop());
+		if (usesPrompt() && !prompt_shown_) {
+			console::showPrompt(note_);
+			prompt_shown_ = true;
+		}
 		// a redirected output (a pipe, the CLion console) is fully buffered:
 		// without this the answer to a command shows up only when the buffer is full
 		std::fflush(stdout);
@@ -172,11 +194,15 @@ void App::onLine(const InputLine& input) {
 		}
 		return;
 	}
+	if (prompt_shown_) {
+		console::eraseInput(line, note_);
+		prompt_shown_ = false;
+	}
+	// a note answers the previous input
+	note_.clear();
 	if (trim(line).empty()) {
-		console::eraseInput(line);
 		return;
 	}
-	console::eraseInput(line);
 	const auto parsed = parseCommand(line);
 	if (!parsed) {
 		note("{}", parsed.error());
@@ -189,13 +215,17 @@ void App::onArrow(console::Arrow arrow) {
 	if (!logged_in_) {
 		return;
 	}
+	if (!note_.empty()) {
+		hidePrompt();
+		note_.clear();
+	}
 	using enum console::Arrow;
 	if (open_chat_ != 0 && arrow == Up) {
 		run(command::Older{});
 	} else if (open_chat_ != 0 && arrow == Down) {
 		run(command::Newer{});
 	} else if (chats_page_ != 0 && (arrow == Left || arrow == Right)) {
-		const std::size_t pages = pageCount(chats_.privateChats().size());
+		const std::size_t pages = pageCount(chats_.privateChats().size(), settings_.chats_page_lines);
 		if (arrow == Left && chats_page_ == 1) {
 			note("(this is the first page)");
 		} else if (arrow == Right && chats_page_ >= pages) {
@@ -245,7 +275,8 @@ void App::run(const command::ListChats& list) {
 		note("No private chats (yet: they may still be loading).");
 		return;
 	}
-	const std::size_t pages = pageCount(chats.size());
+	const std::size_t page_size = settings_.chats_page_lines - chats_frame_lines;
+	const std::size_t pages = pageCount(chats.size(), page_size);
 	if (list.page > pages) {
 		note("There are {} pages of chats.", pages);
 		return;
@@ -265,9 +296,12 @@ void App::run(const command::ListChats& list) {
 			say("{:3}. {}", n, chat->title);
 		}
 	}
+	padTo(static_cast<std::size_t>(std::ranges::distance(page)), page_size);
 	chats_page_ = list.page;
 	if (pages > 1) {
 		say("Page {}/{} (Left / Right or /chats N: other pages)", list.page, pages);
+	} else {
+		say("");
 	}
 }
 
@@ -282,7 +316,7 @@ void App::run(const command::OpenChat& open) {
 	}
 	open_chat_ = shown_chats_[open.n - 1];
 	chats_page_ = 0;
-	page_starts_ = {0};
+	page_starts_ = {PageStart{}};
 	showPage();
 }
 
@@ -294,7 +328,7 @@ void App::run(const command::Older&) {
 		note("(no older messages)");
 		return;
 	}
-	page_starts_.push_back(oldest_message_);
+	page_starts_.push_back(older_page_start_);
 	showPage();
 }
 
@@ -319,17 +353,15 @@ bool App::canTurnPage() {
 	return !loading_;
 }
 
+// the screen keeps the previous page until this one is loaded
 void App::showPage() {
-	clearScreen();
-	const Chat* chat = chats_.find(open_chat_);
-	const std::string_view title = chat != nullptr ? std::string_view{chat->title} : "?";
-	if (page_starts_.size() == 1) {
-		say("--- {} ---", title);
-	} else {
-		say("--- {}, page {} (older messages) ---", title, page_starts_.size());
-	}
 	loading_ = true;
-	loadHistory(open_chat_, page_starts_.back(), {});
+	const PageStart& start = page_starts_.back();
+	std::vector<PrintedMessage> loaded;
+	if (start.cut) {
+		loaded.push_back(*start.cut);
+	}
+	loadHistory(open_chat_, start.before, std::move(loaded));
 }
 
 void App::run(const command::Send& send) {
@@ -375,14 +407,18 @@ void App::loadChats() {
 		});
 }
 
-void App::loadHistory(std::int64_t chat_id, std::int64_t from_message_id, std::vector<Message> loaded) {
+void App::loadHistory(std::int64_t chat_id, std::int64_t from_message_id, std::vector<PrintedMessage> loaded) {
+	// every message takes at least one row, so this many fill the rest of the page and one more
+	// shows whether the history goes on
+	const std::size_t used = totalRows(loaded);
+	const std::size_t wanted = used < historyRows() ? historyRows() - used + 1 : 1;
 	client_.send(
 		{
 			{"@type", "getChatHistory"},
 			{"chat_id", chat_id},
 			{"from_message_id", from_message_id},
 			{"offset", 0},
-			{"limit", page_size - loaded.size()},
+			{"limit", std::min(wanted, history_request_limit)},
 		},
 		[this, chat_id, loaded = std::move(loaded)](const json::object& answer) mutable {
 			if (isError(answer)) {
@@ -392,10 +428,13 @@ void App::loadHistory(std::int64_t chat_id, std::int64_t from_message_id, std::v
 			}
 			const json::array& messages = answer.at("messages").as_array();
 			for (const json::value& message : messages) {
-				loaded.push_back(parseMessage(message.as_object()));
+				Message parsed = parseMessage(message.as_object());
+				loadStickerSetTitle(parsed);
+				loadRepliedMessage(parsed);
+				loaded.push_back(render(std::move(parsed)));
 			}
-			if (!messages.empty() && loaded.size() < page_size) {
-				const std::int64_t oldest = loaded.back().id;
+			if (!messages.empty() && !layoutPage(heights(loaded), historyRows()).full) {
+				const std::int64_t oldest = loaded.back().message.id;
 				loadHistory(chat_id, oldest, std::move(loaded));
 				return;
 			}
@@ -403,29 +442,83 @@ void App::loadHistory(std::int64_t chat_id, std::int64_t from_message_id, std::v
 			if (chat_id != open_chat_) {
 				return;
 			}
-			loading_ = false;
-			history_end_ = loaded.size() < page_size;
-			if (loaded.empty()) {
-				say("(no messages)");
+			if (std::exchange(reload_history_, false)) {
+				showPage();
 				return;
 			}
-			oldest_message_ = loaded.back().id;
-			for (const Message& message : loaded | std::views::reverse) {
-				printMessage(message);
-			}
-
-			const bool newest = page_starts_.size() == 1;
-			if (!history_end_ && newest) {
-				say("(Up or /older: older messages)");
-			} else if (!history_end_) {
-				say("(Up or /older: older messages, Down or /newer: newer)");
-			} else if (!newest) {
-				say("(the beginning of the chat, Down or /newer: newer)");
-			}
-			if (newest) {
-				markRead(chat_id, loaded.front().id);
-			}
+			loading_ = false;
+			showHistory(loaded);
 		});
+}
+
+void App::showHistory(const std::vector<PrintedMessage>& loaded) {
+	// the loading stops when the page is full, so a page that is not full is the beginning of the chat
+	const PageLayout layout = layoutPage(heights(loaded), historyRows());
+	history_end_ = !layout.full;
+	page_.clear();
+	for (const Piece& piece : layout.pieces) {
+		page_.push_back(rowsPart(loaded[piece.message], piece.first_row, piece.end_row));
+	}
+
+	older_page_start_ = {};
+	if (!layout.pieces.empty() && layout.pieces.back().first_row > 0) {
+		// the older page goes on from where the oldest message was cut
+		const Piece& cut = layout.pieces.back();
+		const PrintedMessage& message = loaded[cut.message];
+		older_page_start_ = {message.message.id, rowsPart(message, 0, cut.first_row)};
+	} else if (!page_.empty()) {
+		const std::size_t repeated = repeatedMessages(heights(page_), settings_.history_overlap, historyRows());
+		older_page_start_.before = page_[page_.size() - repeated - 1].message.id;
+	}
+
+	drawHistory();
+	if (page_starts_.size() == 1 && !page_.empty()) {
+		markRead(open_chat_, page_.front().message.id);
+	}
+}
+
+void App::drawHistory() {
+	clearScreen();
+	const Chat* chat = chats_.find(open_chat_);
+	const std::string_view title = chat != nullptr ? std::string_view{chat->title} : "?";
+	const bool newest = page_starts_.size() == 1;
+	if (newest) {
+		say("--- {} ---", title);
+	} else {
+		say("--- {}, page {} (older messages) ---", title, page_starts_.size());
+	}
+
+	if (page_.empty()) {
+		say("(no messages)");
+	}
+	for (const PrintedMessage& message : page_ | std::views::reverse) {
+		for (const std::string& row : message.rows) {
+			say("{}", row);
+		}
+	}
+	padTo(std::max<std::size_t>(totalRows(page_), 1), historyRows());
+
+	if (!history_end_ && newest) {
+		say("(Up or /older: older messages)");
+	} else if (!history_end_) {
+		say("(Up or /older: older messages, Down or /newer: newer)");
+	} else if (!newest) {
+		say("(the beginning of the chat, Down or /newer: newer)");
+	} else {
+		say("");
+	}
+}
+
+std::size_t App::historyRows() const { return settings_.history_page_lines - history_frame_lines; }
+
+void App::padTo(std::size_t used, std::size_t rows) {
+	// a redirected output has no screen to fill
+	if (!console::isConsoleOutput()) {
+		return;
+	}
+	for (std::size_t row = used; row < rows; ++row) {
+		say("");
+	}
 }
 
 void App::onNewMessage(const json::object& object) {
@@ -435,8 +528,13 @@ void App::onNewMessage(const json::object& object) {
 			note("(new message, Down or /newer to see it)");
 			return;
 		}
-		printMessage(message);
-		markRead(message.chat_id, message.id);
+		// The newest page is loaded again, so it keeps its height and the oldest messages
+		// that no longer fit move to the older page; a page being loaded may lack the message.
+		if (loading_) {
+			reload_history_ = true;
+		} else {
+			showPage();
+		}
 		return;
 	}
 	const Chat* chat = chats_.find(message.chat_id);
@@ -445,18 +543,137 @@ void App::onNewMessage(const json::object& object) {
 	}
 }
 
-void App::printMessage(const Message& message) {
-	say("[{}] {}: {}", localTime(message.date), chats_.senderName(message), message.text);
+void App::loadStickerSetTitle(const Message& message) {
+	const std::int64_t set_id = message.sticker_set_id;
+	if (set_id == 0 || !sticker_set_titles_.try_emplace(set_id).second) {
+		return;
+	}
+	client_.send({{"@type", "getStickerSet"}, {"set_id", set_id}}, [this, set_id](const json::object& answer) {
+		// without the title the sticker stays "[sticker 😂]", it is not asked again
+		if (isError(answer)) {
+			return;
+		}
+		sticker_set_titles_[set_id] = std::string{answer.at("title").as_string()};
+		refreshPage(std::ranges::any_of(page_, [set_id](const PrintedMessage& shown) {
+			return shown.message.sticker_set_id == set_id;
+		}));
+	});
+}
+
+void App::loadRepliedMessage(const Message& message) {
+	if (message.reply_to_message_id == 0) {
+		return;
+	}
+	const std::pair key{message.reply_to_chat_id, message.reply_to_message_id};
+	if (!replied_messages_.try_emplace(key).second) {
+		return;
+	}
+	client_.send({{"@type", "getRepliedMessage"}, {"chat_id", message.chat_id}, {"message_id", message.id}},
+		[this, key](const json::object& answer) {
+			RepliedMessage& replied = replied_messages_[key];
+			if (isError(answer)) {
+				// deleted or not accessible, it is not asked again
+				replied.text = "(message unavailable)";
+			} else {
+				const Message original = parseMessage(answer);
+				replied = {chats_.senderName(original), original.text};
+			}
+			refreshPage(std::ranges::any_of(page_, [&key](const PrintedMessage& shown) {
+				return std::pair{shown.message.reply_to_chat_id, shown.message.reply_to_message_id} == key;
+			}));
+		});
+}
+
+void App::refreshPage(bool shown) {
+	if (loading_) {
+		reload_history_ = true;
+	} else if (shown) {
+		showPage();
+	}
+}
+
+PrintedMessage App::render(Message message) const {
+	if (message.sticker_set_id != 0) {
+		const auto title = sticker_set_titles_.find(message.sticker_set_id);
+		if (title != sticker_set_titles_.end()) {
+			message.text = stickerText(message.sticker_emoji, title->second);
+		}
+	}
+	// One column less than the console: after a row of the full width some consoles move
+	// the cursor to the next row by themselves, and the line break would add an empty row.
+	const std::size_t console_width = console::width();
+	const std::size_t width = console_width > 1 ? console_width - 1 : console_width;
+	const std::string header = std::format("[{}] {}: ", localTime(message.date), chats_.senderName(message));
+	std::vector<std::string> rows = message.reply_to_message_id != 0 ? replyRows(header, message, width)
+																	   : wrapText(header + message.text, width);
+	// a preview is narrower than a usual console, so each of its lines is one row
+	for (const std::string& line : previewLines(message)) {
+		rows.push_back("  " + line);
+	}
+	return {std::move(message), std::move(rows)};
+}
+
+std::vector<std::string> App::replyRows(const std::string& header, const Message& message, std::size_t width) const {
+	// the reply goes under the quote, unless the console is too narrow to have room for it there
+	constexpr std::size_t min_text_width = 16;
+	std::size_t indent = columns(header);
+	if (width != 0 && indent + 2 + min_text_width > width) {
+		indent = 0;
+	}
+	std::vector<std::string> rows{firstRow(header + "┌---- " + quotedLine(message), width)};
+	const std::string padding(indent, ' ');
+	const std::vector<std::string> text = wrapText(message.text, width != 0 ? width - indent - 2 : 0);
+	for (const auto& [i, row] : std::views::enumerate(text)) {
+		rows.push_back(padding + (i == 0 ? "└ " : "  ") + row);
+	}
+	return rows;
+}
+
+std::string App::quotedLine(const Message& message) const {
+	const auto found = replied_messages_.find({message.reply_to_chat_id, message.reply_to_message_id});
+	if (found == replied_messages_.end() || found->second.text.empty()) {
+		return "…";
+	}
+	const RepliedMessage& replied = found->second;
+	// the sender may have quoted only a part of the message
+	const std::string_view text = message.reply_quote.empty() ? replied.text : message.reply_quote;
+	if (replied.sender.empty()) {
+		return std::string{text};
+	}
+	return std::format("{}: {}", replied.sender, text);
+}
+
+std::vector<std::string> App::previewLines(const Message& message) const {
+	// colors in a redirected output would only be garbage escape sequences
+	if (message.thumbnail.empty() || !console::isConsoleOutput()) {
+		return {};
+	}
+	const auto image = decodeJpeg(message.thumbnail);
+	if (!image) {
+		return {};
+	}
+	return renderHalfBlocks(blur(*image, settings_.preview_blur), settings_.preview_columns, settings_.preview_rows);
 }
 
 void App::leaveChat() {
 	open_chat_ = 0;
 	page_starts_.clear();
+	page_.clear();
+	reload_history_ = false;
 }
 
 void App::clearScreen() {
 	console::clearScreen();
-	last_note_.clear();
+	prompt_shown_ = false;
+}
+
+bool App::usesPrompt() const { return logged_in_ && !closing_ && console::isInteractive(); }
+
+void App::hidePrompt() {
+	if (prompt_shown_) {
+		console::hidePrompt(note_);
+		prompt_shown_ = false;
+	}
 }
 
 void App::markRead(std::int64_t chat_id, std::int64_t message_id) {

@@ -34,11 +34,24 @@ struct Message {
 	std::int64_t sender_user_id = 0;
 	std::int64_t sender_chat_id = 0;
 	std::chrono::sys_seconds date{};
-	// the text of a text message; other content is shown as "[photo] caption"
+	// the text of a text message; other content is shown as "[photo] caption" or "[sticker 😂]"
 	std::string text;
+	// JPEG bytes of a tiny blurred preview (photos, videos, documents...), empty when there is none
+	std::string thumbnail;
+	// a sticker's emoji and set (0 = no set); the set title is loaded separately, see stickerText
+	std::string sticker_emoji;
+	std::int64_t sticker_set_id = 0;
+	// the message this one answers (0 = not a reply) and the part of it the sender quoted, if any
+	std::int64_t reply_to_chat_id = 0;
+	std::int64_t reply_to_message_id = 0;
+	// set after the designated initializers in parseMessage, {} keeps them quiet about it
+	std::string reply_quote{};
 };
 
 std::string_view typeOf(const boost::json::object& object);
+
+// "[sticker 😂 · Funny Cats]", or "[sticker 😂]" while the set title is not known
+std::string stickerText(std::string_view emoji, std::string_view set_title);
 
 Message parseMessage(const boost::json::object& message);
 

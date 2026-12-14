@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <print>
@@ -82,31 +83,80 @@ std::expected<Credentials, std::string> obtainCredentials(const std::filesystem:
 	}
 }
 
+// a page size is read as int, so that "-1" is an error and not a huge unsigned value
+std::expected<std::size_t, std::string> checkCount(std::string_view name, int value, std::size_t least,
+	std::string_view reason = {}) {
+	if (value < 0 || static_cast<std::size_t>(value) < least) {
+		return std::unexpected{std::format("{} must be at least {}{}", name, least, reason)};
+	}
+	return static_cast<std::size_t>(value);
+}
+
 }
 
 int main(int argc, char* argv[]) {
 	tg::console::setup();
 
+	const tg::Settings defaults;
+	std::string config_file;
 	std::string db_dir;
-	po::options_description options{"Options"};
-	options.add_options()
+	bool test_dc = false;
+	int chats_page_lines = 0;
+	int history_page_lines = 0;
+	int history_overlap = 0;
+
+	po::options_description command_line_only{"Options"};
+	command_line_only.add_options()
 		("help,h", "show this help")
+		("config", po::value(&config_file)->default_value("tg_client.ini"),
+			"file with the options below as name=value lines (optional when it is the default)");
+	po::options_description settings{"Options also allowed in the config file"};
+	settings.add_options()
 		("db-dir", po::value(&db_dir)->default_value("tdlib-db"), "directory of the TDLib database (the login is kept there)")
-		("test-dc", "use the Telegram test servers");
+		("test-dc", po::bool_switch(&test_dc), "use the Telegram test servers")
+		("chats-page-lines", po::value(&chats_page_lines)->default_value(static_cast<int>(defaults.chats_page_lines)),
+			"console rows of a page of /chats with the page number, the note line, the empty line and the prompt, "
+			"so 4 less chats (at least 5)")
+		("history-page-lines", po::value(&history_page_lines)->default_value(static_cast<int>(defaults.history_page_lines)),
+			"console rows of a chat page with its title, the hint, the note line, the empty line and the prompt, "
+			"so 5 less for the messages (at least 6); a photo preview takes all its rows")
+		("history-overlap", po::value(&history_overlap)->default_value(static_cast<int>(defaults.history_overlap)),
+			"messages of a chat page shown again on the next older page (at most half of the page)");
+	po::options_description all;
+	all.add(command_line_only).add(settings);
 
 	po::variables_map args;
 	try {
-		po::store(po::parse_command_line(argc, argv, options), args);
+		// the command line comes first, so its values win over the file
+		po::store(po::parse_command_line(argc, argv, all), args);
+		const std::string file = args.at("config").as<std::string>();
+		if (std::ifstream in{file}) {
+			po::store(po::parse_config_file(in, settings), args);
+		} else if (!args.at("config").defaulted()) {
+			throw po::error{"cannot read the config file " + file};
+		}
 		po::notify(args);
 	} catch (const po::error& error) {
 		std::println(stderr, "{}\nRun tg_client --help to see the options.", error.what());
 		return 2;
 	}
 	if (args.contains("help")) {
-		std::cout << "Console Telegram client.\nUsage: tg_client [options]\n\n"
-			<< options << "\nAfter the login:\n"
+		std::cout << "Console Telegram client.\nUsage: tg_client [options]\n"
+			<< all << "\nAfter the login:\n"
 			<< tg::helpText();
 		return 0;
+	}
+
+	const auto chats_page = checkCount("chats-page-lines", chats_page_lines, tg::chats_frame_lines + 1,
+		" (the page number, the note line, the empty line and the prompt take 4 rows)");
+	const auto history_page = checkCount("history-page-lines", history_page_lines, tg::history_frame_lines + 1,
+		" (the title, the hint, the note line, the empty line and the prompt take 5 rows)");
+	const auto overlap = checkCount("history-overlap", history_overlap, 0);
+	for (const auto* count : {&chats_page, &history_page, &overlap}) {
+		if (!*count) {
+			std::println(stderr, "{}", count->error());
+			return 2;
+		}
 	}
 
 	const auto credentials = obtainCredentials(db_dir);
@@ -119,7 +169,10 @@ int main(int argc, char* argv[]) {
 		.api_id = credentials->api_id,
 		.api_hash = credentials->api_hash,
 		.db_dir = db_dir,
-		.test_dc = args.contains("test-dc"),
+		.test_dc = test_dc,
+		.chats_page_lines = *chats_page,
+		.history_page_lines = *history_page,
+		.history_overlap = *overlap,
 	}};
 	app.run();
 	return 0;

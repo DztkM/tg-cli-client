@@ -20,6 +20,9 @@ include(cmake/tdjson.cmake)
 # --- Boost (JSON, Program_options) ---
 include(cmake/boost.cmake)
 
+# --- stb_image (JPEG of the photo previews) ---
+include(cmake/stb.cmake)
+
 # --- flags shared by our targets ---
 add_library(tg_options INTERFACE)
 target_compile_options(tg_options INTERFACE -Wall -Wextra -Wpedantic)
@@ -31,9 +34,11 @@ target_link_libraries(tg_options INTERFACE stdc++exp)
 # --- logic without tdjson, so the tests run without tdjson.dll ---
 add_library(tg_logic STATIC
 	src/ChatList.cpp
-	src/Commands.cpp)
+	src/Commands.cpp
+	src/Pages.cpp
+	src/Thumbnail.cpp)
 target_include_directories(tg_logic PUBLIC src)
-target_link_libraries(tg_logic PUBLIC Boost::json PRIVATE tg_options)
+target_link_libraries(tg_logic PUBLIC Boost::json PRIVATE stb::image tg_options)
 
 # --- application ---
 add_executable(tg_client
@@ -55,7 +60,9 @@ if(TG_BUILD_TESTS)
 
 	add_executable(tg_tests
 		tests/ChatListTest.cpp
-		tests/CommandsTest.cpp)
+		tests/CommandsTest.cpp
+		tests/PagesTest.cpp
+		tests/ThumbnailTest.cpp)
 	target_link_libraries(tg_tests PRIVATE tg_logic tg_options GTest::gtest_main)
 	target_compile_definitions(tg_tests PRIVATE TG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 

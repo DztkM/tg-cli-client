@@ -1,5 +1,7 @@
 #include "ChatList.hpp"
 
+#include "Thumbnail.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -12,6 +14,17 @@ namespace tg {
 namespace json = boost::json;
 
 std::string_view typeOf(const json::object& object) { return object.at("@type").as_string(); }
+
+std::string stickerText(std::string_view emoji, std::string_view set_title) {
+	std::string text = "[sticker";
+	if (!emoji.empty()) {
+		text += " " + std::string{emoji};
+	}
+	if (!set_title.empty()) {
+		text += " · " + std::string{set_title};
+	}
+	return text + "]";
+}
 
 namespace {
 
@@ -31,6 +44,9 @@ std::string describeContent(const json::object& content) {
 	if (type == "messageText") {
 		return std::string{content.at("text").at("text").as_string()};
 	}
+	if (type == "messageSticker") {
+		return stickerText(content.at("sticker").at("emoji").as_string(), {});
+	}
 	std::string name{type.starts_with("message") ? type.substr(7) : type};
 	if (!name.empty()) {
 		name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
@@ -43,20 +59,50 @@ std::string describeContent(const json::object& content) {
 	return text;
 }
 
+// a photo, a video, a document and others keep the minithumbnail in their one nested object
+std::string minithumbnailOf(const json::object& content) {
+	for (const json::key_value_pair& field : content) {
+		if (!field.value().is_object()) {
+			continue;
+		}
+		const json::value* thumbnail = field.value().as_object().if_contains("minithumbnail");
+		if (thumbnail != nullptr && thumbnail->is_object()) {
+			return decodeBase64(thumbnail->at("data").as_string());
+		}
+	}
+	return {};
+}
+
 }
 
 Message parseMessage(const json::object& message) {
+	const json::object& content = message.at("content").as_object();
+	const json::value* sticker = typeOf(content) == "messageSticker" ? &content.at("sticker") : nullptr;
 	Message result{
 		.id = idOf(message.at("id")),
 		.chat_id = idOf(message.at("chat_id")),
 		.date = std::chrono::sys_seconds{std::chrono::seconds{idOf(message.at("date"))}},
-		.text = describeContent(message.at("content").as_object()),
+		.text = describeContent(content),
+		.thumbnail = minithumbnailOf(content),
+		.sticker_emoji = sticker != nullptr ? std::string{sticker->at("emoji").as_string()} : std::string{},
+		.sticker_set_id = sticker != nullptr ? int64FromString(sticker->at("set_id")) : 0,
 	};
 	const json::value& sender = message.at("sender_id");
 	if (typeOf(sender.as_object()) == "messageSenderUser") {
 		result.sender_user_id = idOf(sender.at("user_id"));
 	} else {
 		result.sender_chat_id = idOf(sender.at("chat_id"));
+	}
+	// replies to a story have another type and are shown as usual messages
+	const json::value* reply_to = message.if_contains("reply_to");
+	if (reply_to != nullptr && reply_to->is_object() && typeOf(reply_to->as_object()) == "messageReplyToMessage") {
+		result.reply_to_chat_id = idOf(reply_to->at("chat_id"));
+		result.reply_to_message_id = idOf(reply_to->at("message_id"));
+		// TDLib leaves out an empty quote instead of sending null
+		const json::value* quote = reply_to->as_object().if_contains("quote");
+		if (quote != nullptr && quote->is_object()) {
+			result.reply_quote = std::string{quote->at("text").at("text").as_string()};
+		}
 	}
 	return result;
 }

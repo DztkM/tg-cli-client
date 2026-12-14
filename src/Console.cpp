@@ -1,10 +1,13 @@
 #include "Console.hpp"
 
+#include "Pages.hpp"
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
 #include <iostream>
 #include <iterator>
 #include <print>
@@ -70,6 +73,16 @@ void setup() {
 	}
 }
 
+bool isConsoleOutput() { return isConsole(STD_OUTPUT_HANDLE); }
+
+std::size_t width() {
+	CONSOLE_SCREEN_BUFFER_INFO info{};
+	if (!GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
+		return 0;
+	}
+	return static_cast<std::size_t>(std::max<SHORT>(info.dwSize.X, 1));
+}
+
 void clearScreen() {
 	if (interactive()) {
 		// the visible screen, the scrollback, then the cursor to the top
@@ -78,22 +91,42 @@ void clearScreen() {
 	}
 }
 
-void eraseInput(std::string_view line) {
-	if (!interactive()) {
-		return;
-	}
-	// a long line wraps, so it takes several rows of the console buffer;
-	CONSOLE_SCREEN_BUFFER_INFO info{};
-	GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info);
-	const auto width = static_cast<std::size_t>(std::max<SHORT>(info.dwSize.X, 1));
-	const auto characters = static_cast<std::size_t>(
-		std::ranges::count_if(line, [](char byte) { return (static_cast<unsigned char>(byte) & 0xC0) != 0x80; }));
-	const std::size_t rows = std::max<std::size_t>(1, (characters + width - 1) / width);
+namespace {
 
+constexpr std::string_view prompt = "> ";
+
+// clears the rows above the cursor, which ends at the start of the highest of them
+void eraseRowsAbove(std::size_t rows) {
 	for (std::size_t i = 0; i < rows; ++i) {
 		std::print("\x1b[1A\x1b[2K");
 	}
 	std::fflush(stdout);
+}
+
+}
+
+bool isInteractive() { return interactive(); }
+
+void showPrompt(std::string_view note) {
+	if (interactive()) {
+		std::print("{}\n\n{}", note, prompt);
+		std::fflush(stdout);
+	}
+}
+
+void hidePrompt(std::string_view note) {
+	if (interactive()) {
+		// the prompt row may hold a half-typed line, it is cleared as well
+		std::print("\r\x1b[2K");
+		eraseRowsAbove(textRows(note, width()) + 1);
+	}
+}
+
+void eraseInput(std::string_view line, std::string_view note) {
+	if (interactive()) {
+		// a long line or note wraps, so it takes several rows
+		eraseRowsAbove(textRows(note, width()) + 1 + textRows(std::format("{}{}", prompt, line), width()));
+	}
 }
 
 std::optional<std::variant<std::string, Arrow>> readLineOrArrow() {

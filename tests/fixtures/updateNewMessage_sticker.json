@@ -1,0 +1,53 @@
+{
+  "@type": "updateNewMessage",
+  "message": {
+    "@type": "message",
+    "id": 3145728,
+    "sender_id": {
+      "@type": "messageSenderUser",
+      "user_id": 100000002
+    },
+    "chat_id": 100000001,
+    "is_outgoing": false,
+    "date": 1764400000,
+    "content": {
+      "@type": "messageSticker",
+      "sticker": {
+        "@type": "sticker",
+        "id": "5170233102089322756",
+        "set_id": "5170233102089322753",
+        "width": 512,
+        "height": 512,
+        "emoji": "😂",
+        "format": {
+          "@type": "stickerFormatWebp"
+        },
+        "full_type": {
+          "@type": "stickerFullTypeRegular",
+          "premium_animation": null
+        },
+        "thumbnail": {
+          "@type": "thumbnail",
+          "format": {
+            "@type": "thumbnailFormatWebp"
+          },
+          "width": 128,
+          "height": 128,
+          "file": {
+            "@type": "file",
+            "id": 43,
+            "size": 4120,
+            "expected_size": 4120
+          }
+        },
+        "sticker": {
+          "@type": "file",
+          "id": 44,
+          "size": 25806,
+          "expected_size": 25806
+        }
+      },
+      "is_premium": false
+    }
+  }
+}

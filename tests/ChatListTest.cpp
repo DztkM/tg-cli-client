@@ -123,6 +123,44 @@ TEST(MessageTest, OtherContentIsShownByTypeWithCaption) {
 	EXPECT_EQ(tg::parseMessage(photo).text, "[voiceNote]");
 }
 
+TEST(MessageTest, StickerKeepsItsEmojiAndSet) {
+	const auto message = tg::parseMessage(fixture("updateNewMessage_sticker").at("message").as_object());
+	EXPECT_EQ(message.text, "[sticker 😂]");
+	EXPECT_EQ(message.sticker_emoji, "😂");
+	EXPECT_EQ(message.sticker_set_id, 5170233102089322753);
+	EXPECT_TRUE(message.thumbnail.empty());
+}
+
+TEST(MessageTest, ReplyKeepsTheRepliedMessageAndQuote) {
+	auto message = fixture("updateNewMessage_photo").at("message").as_object();
+	EXPECT_EQ(tg::parseMessage(message).reply_to_message_id, 0);
+
+	message["reply_to"] = json::object{
+		{"@type", "messageReplyToMessage"},
+		{"chat_id", 100000001},
+		{"message_id", 1048576},
+	};
+	auto reply = tg::parseMessage(message);
+	EXPECT_EQ(reply.reply_to_chat_id, 100000001);
+	EXPECT_EQ(reply.reply_to_message_id, 1048576);
+	EXPECT_TRUE(reply.reply_quote.empty());
+
+	message["reply_to"].as_object()["quote"] = json::object{
+		{"@type", "textQuote"},
+		{"text", {{"@type", "formattedText"}, {"text", "в кино"}, {"entities", json::array{}}}},
+		{"position", 0},
+		{"is_manual", true},
+	};
+	EXPECT_EQ(tg::parseMessage(message).reply_quote, "в кино");
+}
+
+TEST(MessageTest, StickerText) {
+	EXPECT_EQ(tg::stickerText("😂", "Funny Cats"), "[sticker 😂 · Funny Cats]");
+	EXPECT_EQ(tg::stickerText("😂", ""), "[sticker 😂]");
+	EXPECT_EQ(tg::stickerText("", "Funny Cats"), "[sticker · Funny Cats]");
+	EXPECT_EQ(tg::stickerText("", ""), "[sticker]");
+}
+
 TEST(MessageTest, SenderName) {
 	tg::ChatList chats;
 	const auto message = tg::parseMessage(fixture("updateMessageSendSucceeded").at("message").as_object());

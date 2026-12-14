@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,8 +23,24 @@ std::optional<std::variant<std::string, Arrow>> readLineOrArrow();
 
 void clearScreen();
 
-// removes the echo of a line that was just typed, so only the program output stays;
-// both do nothing when the input or the output is redirected
-void eraseInput(std::string_view line);
+// the columns of the console buffer, 0 when the output is redirected (nothing wraps then)
+std::size_t width();
+
+// false when the output is redirected (a pipe, a file, an IDE console without terminal emulation)
+bool isConsoleOutput();
+
+// false when the input or the output is redirected: then there is no prompt to draw
+bool isInteractive();
+
+// The command prompt: a line with a note (may be empty), an empty line, then "> " where the user types.
+// This and the functions below do nothing when the input or the output is redirected.
+void showPrompt(std::string_view note);
+
+// removes the prompt shown with this note, the cursor goes where the note was
+void hidePrompt(std::string_view note);
+
+// removes a line typed at the prompt (its echo, then the line break of Enter) together with the prompt,
+// so only the program output stays
+void eraseInput(std::string_view line, std::string_view note);
 
 }
